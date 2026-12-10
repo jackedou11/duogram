@@ -1,15 +1,15 @@
-// Jowzi — majordome fluffy animé (three.js r160+)
+// Jowzi — majordome « nuage » animé (three.js r160+)
 // Usage :
 //   import { createJowziButler } from './jowzi-butler.js';
 //   const butler = createJowziButler();   // { object, update(t) }
 //   scene.add(butler.object);  ...  butler.update(clock.getElapsedTime());
-// Unités : environ 3 de haut, centré en x/z, pieds vers y = -1.6, regarde vers +z.
+// Unités : environ 3 de haut, pieds vers y = -1.6, regarde vers +z.
 import * as THREE from 'three';
 
 const C = {
-  peachDark:'#EC8365', peachMed:'#FAAA94', peachLight:'#FED5BF',
-  yellowDark:'#F5C56C', brown:'#611716', cream:'#FFF1E5', white:'#FFFFFF',
-  haze:'#CFCBE7', tomato:'#E8503A', leaf:'#5FA35A', silver:'#D9D6E3',
+  cloud:'#FFCDB4', cloudSheen:'#FFEDE2', blush:'#F79A86', peachDark:'#EC8365',
+  yellowDark:'#F5C56C', brown:'#611716', cream:'#FFF1E5', ink:'#2a0a08',
+  tomato:'#E8503A', leaf:'#5FA35A',
 };
 const LOGO_SVG = `<svg width="206" height="80" viewBox="0 0 206 80" fill="none" xmlns="http://www.w3.org/2000/svg">
 <g id="Jowzi">
@@ -29,229 +29,162 @@ const LOGO_SVG = `<svg width="206" height="80" viewBox="0 0 206 80" fill="none" 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const env = (p, a, b, r = .45) => smooth(a, a + r, p) * (1 - smooth(b - r, b, p));
 
-export function createJowziButler(opts = {}) {
-  const furShells = opts.furShells ?? 14;
+export function createJowziButler() {
   const root = new THREE.Group(); root.name = 'JowziButler';
-  const std = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .7, metalness: 0, ...o });
   const mesh = (g, m, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; return o; };
+  const std = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .7, ...o });
+  // soft "cloud" skin: matte with a velvety sheen on the edges
+  const skin = new THREE.MeshPhysicalMaterial({ color: C.cloud, roughness: .9, sheen: .7, sheenColor: new THREE.Color(C.cloudSheen), sheenRoughness: .5 });
 
-  // ---------- body (fluffy egg) ----------
-  const R = 1.1, FUR = .16, SY = 1.08, SZ = .95;
-  const pivot = new THREE.Group(); pivot.position.y = -1.6; root.add(pivot);       // feet: bow pivot
-  const body = new THREE.Group(); body.position.y = R * SY + .12; pivot.add(body);
-  const shape = new THREE.Group(); shape.scale.set(1, SY, SZ); body.add(shape); // squash/stretch target
+  const ZS = .88;                                     // front/back flattening
+  const pivot = new THREE.Group(); pivot.position.y = -1.6; root.add(pivot);   // feet, bow pivot
+  const body = new THREE.Group(); body.position.y = .3; pivot.add(body);
+  const shape = new THREE.Group(); shape.scale.z = ZS; body.add(shape);
 
-  const sphereGeo = new THREE.SphereGeometry(R, 64, 40);
-  shape.add(mesh(sphereGeo, std(C.peachDark, { roughness: 1 })));
-
-  // fur shells: random strand map, thinner towards the tips
-  const N = 128, data = new Uint8Array(N * N * 4);
-  for (let i = 0; i < N * N; i++) { const v = Math.random() ** .8 * 255; data.set([v, v, v, 255], i * 4); }
-  const strands = new THREE.DataTexture(data, N, N);
-  strands.wrapS = strands.wrapT = THREE.RepeatWrapping; strands.repeat.set(7, 4);
-  strands.magFilter = strands.minFilter = THREE.NearestFilter; strands.needsUpdate = true;
-  const furIn = new THREE.Color(C.peachDark).multiplyScalar(.78), furOut = new THREE.Color(C.peachMed);
-  const shells = [];
-  for (let k = 1; k <= furShells; k++) {
-    const f = k / furShells;
-    const m = new THREE.MeshStandardMaterial({ color: furIn.clone().lerp(furOut, f ** .9), roughness: 1,
-      alphaMap: strands, alphaTest: .08 + .86 * f });
-    const s = mesh(sphereGeo, m, false); s.scale.setScalar(1 + f * FUR / R); s.position.y = -f * .02;
-    shape.add(s); shells.push(s);
+  // ---------- silhouette: big cloud head on a small round body ----------
+  const prof = new THREE.SplineCurve([
+    [0, 0], [.42, .04], [.7, .24], [.8, .52], [.74, .84], [.6, 1.04], [.62, 1.14],
+    [.86, 1.36], [1.0, 1.66], [.96, 1.96], [.78, 2.22], [.44, 2.4], [0, 2.46]].map(([x, y]) => new THREE.Vector2(x, y)));
+  const P = prof.getSpacedPoints(90); P[0].x = 0; P[P.length - 1].x = 0;
+  const radiusAt = (y) => { let best = P[0]; for (const p of P) if (Math.abs(p.y - y) < Math.abs(best.y - y)) best = p; return best.x; };
+  const geo = new THREE.LatheGeometry(P, 96, Math.PI, Math.PI * 2);
+  // cloud puffs on the crown
+  const HC = new THREE.Vector3(0, 1.72, 0);
+  const puffs = [[0, 1, .05, .2], [-.5, .82, .15, .19], [.5, .82, .1, .19], [-.3, .8, -.55, .17], [.32, .75, -.55, .17],
+    [-.85, .42, -.15, .14], [.85, .42, -.15, .14], [0, .55, -.85, .12]].map(([x, y, z, a]) => ({ d: new THREE.Vector3(x, y, z).normalize(), a }));
+  const pos = geo.attributes.position, v = new THREE.Vector3(), dir = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i); if (v.y < 1.45) continue;
+    dir.copy(v).sub(HC).normalize();
+    let d = 0; for (const p of puffs) d += p.a * Math.exp(-dir.distanceToSquared(p.d) / .055);
+    v.add(dir.multiplyScalar(d * smooth(1.45, 1.75, v.y))); pos.setXYZ(i, v.x, v.y, v.z);
   }
+  geo.computeVertexNormals();
+  const bodyMesh = mesh(geo, skin); shape.add(bodyMesh);
 
-  // fluffy tuft on top of the head
-  const tuftMat = std(C.peachMed, { roughness: 1 });
-  const tuft = new THREE.Group(); tuft.position.y = (R + FUR * .1) * SY; body.add(tuft);
-  [[0, .42, 0, 0], [-.13, .34, .05, .5], [.13, .36, -.03, -.45], [.03, .3, -.13, .12], [-.05, .28, .14, -.15]].forEach(([x, h, z, rz]) => {
-    const c = mesh(new THREE.ConeGeometry(.11, h, 10), tuftMat); c.position.set(x, h / 2 - .04, z); c.rotation.set(-.15, 0, rz); tuft.add(c);
-  });
+  // point on the front surface at height y, horizontal offset x (before z-flattening)
+  const front = (y, x, out = .0) => { const r = radiusAt(y) + out; return new THREE.Vector3(x, y, Math.sqrt(Math.max(0, r * r - x * x)) * ZS); };
+  const faceNormal = (o, y, x) => { const r = radiusAt(y); o.lookAt(o.position.clone().add(new THREE.Vector3(x / r, 0, Math.sqrt(Math.max(0, 1 - (x / r) ** 2)) / ZS).normalize())); };
 
-  // helper: point on the body surface (theta from top, phi with π/2 = front)
-  const surf = (theta, phi, r = R + FUR * .5) => new THREE.Vector3(
-    -r * Math.cos(phi) * Math.sin(theta), r * Math.cos(theta) * SY, r * Math.sin(phi) * Math.sin(theta) * SZ);
-  const facing = (o, theta, phi) => { // orient +z of o along the outward normal
-    const n = new THREE.Vector3(-Math.cos(phi) * Math.sin(theta) / 1, Math.cos(theta) / SY, Math.sin(phi) * Math.sin(theta) / SZ).normalize();
-    o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-  };
-
-  // ---------- tailcoat ----------
-  const RJ = R + FUR + .045, GAP = .78;
-  const coatMat = std(C.brown, { roughness: .85 });
-  const coat = new THREE.Group(); coat.scale.set(1, SY, SZ); body.add(coat);
-  coat.add(mesh(new THREE.SphereGeometry(RJ, 64, 32, Math.PI / 2 + GAP / 2, Math.PI * 2 - GAP, Math.PI * .5, Math.PI * .36), coatMat));
-  const shirt = mesh(new THREE.SphereGeometry(RJ - .006, 24, 16, Math.PI / 2 - GAP / 2 - .02, GAP + .04, Math.PI * .5, Math.PI * .2), std(C.cream, { roughness: .6 }));
-  coat.add(shirt);
-  // lapel trim
-  for (const sgn of [-1, 1]) {
-    const lap = mesh(new THREE.SphereGeometry(RJ + .01, 8, 16, Math.PI / 2 + sgn * (GAP / 2 + .02) - .06, .12, Math.PI * .5, Math.PI * .3), std('#7a2620', { roughness: .8 }));
-    coat.add(lap);
-  }
-  // tails
-  for (const sgn of [-1, 1]) {
-    const tail = mesh(new THREE.SphereGeometry(1, 24, 16), coatMat);
-    tail.scale.set(.26, .5, .06); tail.position.set(sgn * .3, -R * SY * .72, -RJ * SZ * .8);
-    tail.rotation.set(-.55, 0, sgn * .15); body.add(tail);
-  }
-  // buttons
-  for (const th of [.66, .74]) for (const sgn of [-1, 1]) {
-    const b = mesh(new THREE.SphereGeometry(.045, 12, 8), std(C.yellowDark, { metalness: .6, roughness: .3 }));
-    b.position.copy(surf(Math.PI * th, Math.PI / 2 + sgn * (GAP / 2 + .14), RJ + .01)); body.add(b);
-  }
-
-  // bow tie
-  const bow = new THREE.Group(); bow.position.copy(surf(Math.PI * .5, Math.PI / 2, RJ + .04)); facing(bow, Math.PI * .5, Math.PI / 2); body.add(bow);
-  const bowMat = std(C.peachDark, { roughness: .55 });
-  for (const sgn of [-1, 1]) { const w = mesh(new THREE.ConeGeometry(.13, .26, 4), bowMat); w.rotation.z = sgn * Math.PI / 2; w.position.x = sgn * .13; w.scale.set(1, 1, .45); bow.add(w); }
-  bow.add(mesh(new THREE.SphereGeometry(.065, 12, 10), bowMat));
-
-  // name badge with the Jowzi logo
-  const badge = new THREE.Group(); const bTh = Math.PI * .6, bPh = Math.PI / 2 - .78;
-  badge.position.copy(surf(bTh, bPh, RJ + .025)); facing(badge, bTh, bPh); badge.rotateZ(-.06); body.add(badge);
-  const box = mesh(new THREE.BoxGeometry(.54, .225, .035), std('#F3E0CC', { roughness: .4 })); badge.add(box);
-  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 212;
-  const ctx = cv.getContext('2d'); ctx.fillStyle = C.cream; ctx.beginPath(); ctx.roundRect(0, 0, 512, 212, 40); ctx.fill();
-  const logoTex = new THREE.CanvasTexture(cv); logoTex.colorSpace = THREE.SRGBColorSpace; logoTex.anisotropy = 4;
-  const img = new Image();
-  img.onload = () => { ctx.drawImage(img, 56, 22, 400, 155); logoTex.needsUpdate = true; };
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(LOGO_SVG);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(.52, .215), new THREE.MeshStandardMaterial({ map: logoTex, roughness: .45 }));
-  face.position.z = .0185; badge.add(face);
-
-  // ---------- face ----------
+  // ---------- face (minimal, kawaii) ----------
   const eyes = [];
-  const brownMat = std(C.brown, { roughness: .5 });
+  const eyeMat = std(C.ink, { roughness: .12 });
   for (const sgn of [-1, 1]) {
-    const e = new THREE.Group(); const th = Math.PI * .3, ph = Math.PI / 2 + sgn * .3;
-    e.position.copy(surf(th, ph, R + FUR * .35)); facing(e, th, ph); body.add(e);
-    const white = mesh(new THREE.SphereGeometry(.235, 32, 20), std(C.white, { roughness: .2 })); white.scale.z = .7; e.add(white);
-    const iris = new THREE.Group(); e.add(iris);
-    const pup = mesh(new THREE.SphereGeometry(.14, 24, 16), std('#3a0d0b', { roughness: .15 })); pup.scale.z = .5; pup.position.z = .1; iris.add(pup);
-    const hl = mesh(new THREE.SphereGeometry(.04, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff' }), false); hl.position.set(.05, .05, .17); iris.add(hl);
-    const hl2 = hl.clone(); hl2.scale.setScalar(.5); hl2.position.set(-.04, -.05, .17); iris.add(hl2);
-    const brow = mesh(new THREE.CapsuleGeometry(.032, .17, 4, 8), brownMat);
-    brow.rotation.z = Math.PI / 2 - sgn * .25; brow.position.set(sgn * .02, .3, .02); e.add(brow);
-    eyes.push({ e, iris, brow, sgn });
+    const e = new THREE.Group(); e.position.copy(front(1.74, sgn * .3, -.01)); faceNormal(e, 1.74, sgn * .3); body.add(e);
+    const ball = mesh(new THREE.SphereGeometry(.085, 24, 16), eyeMat); ball.scale.set(1, 1.3, .55); e.add(ball);
+    const hl = mesh(new THREE.SphereGeometry(.024, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff' }), false); hl.position.set(.025, .045, .04); e.add(hl);
+    eyes.push(e);
   }
-  // monocle on the right eye (viewer's right)
-  const mono = new THREE.Group(); eyes[1].e.add(mono); mono.position.z = .17;
-  const gold = std(C.yellowDark, { metalness: .85, roughness: .25 });
-  mono.add(mesh(new THREE.TorusGeometry(.25, .022, 10, 40), gold));
-  const glass = new THREE.Mesh(new THREE.CircleGeometry(.24, 32), new THREE.MeshStandardMaterial({ color: '#fff', transparent: true, opacity: .14, roughness: 0 }));
-  mono.add(glass);
-  const chain = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-    new THREE.Vector3(.2, -.15, 0), new THREE.Vector3(.33, -.4, -.08), new THREE.Vector3(.38, -.7, -.2), new THREE.Vector3(.3, -.95, -.25)]), 24, .01, 6), gold);
-  mono.add(chain);
-
-  // nose
-  const nose = mesh(new THREE.SphereGeometry(.1, 20, 14), std('#d4664c', { roughness: .4 }));
-  nose.position.copy(surf(Math.PI * .385, Math.PI / 2, R + FUR * .55)); nose.scale.set(1.2, .9, .9); body.add(nose);
-
-  // curled moustache
-  const stache = new THREE.Group(); const sTh = Math.PI * .425;
-  stache.position.copy(surf(sTh, Math.PI / 2, R + FUR * .55)); facing(stache, sTh, Math.PI / 2); body.add(stache);
-  const sPts = [[.0, .02, .03], [.16, -.05, .02], [.32, -.06, -.04], [.47, .04, -.12], [.48, .19, -.17], [.38, .23, -.17], [.34, .13, -.15]];
+  const mouth = new THREE.Group(); mouth.position.copy(front(1.56, 0, -.005)); faceNormal(mouth, 1.56, 0); body.add(mouth);
+  const smile = mesh(new THREE.TorusGeometry(.085, .019, 8, 24, Math.PI * .8), eyeMat); smile.rotation.z = Math.PI + Math.PI * .1; mouth.add(smile);
+  const blushMat = new THREE.MeshBasicMaterial({ color: C.blush, transparent: true, opacity: .55, depthWrite: false });
   for (const sgn of [-1, 1]) {
-    const crv = new THREE.CatmullRomCurve3(sPts.map(([x, y, z]) => new THREE.Vector3(sgn * x, y, z)));
-    const tube = new THREE.TubeGeometry(crv, 48, 1, 10);
-    // taper: thick near the nose, thin at the curl
-    const pos = tube.attributes.position, tmp = new THREE.Vector3(), c = new THREE.Vector3();
-    for (let i = 0; i < pos.count; i++) {
-      const u = Math.floor(i / 11) / 48; crv.getPointAt(Math.min(1, u), c);
-      tmp.fromBufferAttribute(pos, i).sub(c).multiplyScalar(.11 * (1 - u * .75) * (u < .06 ? .55 + u * 7.5 : 1)).add(c); pos.setXYZ(i, tmp.x, tmp.y, tmp.z);
-    }
-    tube.computeVertexNormals();
-    stache.add(mesh(tube, brownMat));
-  }
-  // smile
-  const smile = mesh(new THREE.TorusGeometry(.11, .022, 8, 24, Math.PI * .9), brownMat);
-  smile.position.copy(surf(Math.PI * .47, Math.PI / 2, R + FUR * .45)); smile.rotation.set(.35, 0, Math.PI + Math.PI * .05); body.add(smile);
-  // cheeks
-  for (const sgn of [-1, 1]) {
-    const ch = mesh(new THREE.SphereGeometry(.12, 16, 10), std('#F08C7C', { roughness: 1, transparent: true, opacity: .75 }), false);
-    const th = Math.PI * .41, ph = Math.PI / 2 + sgn * .55; ch.position.copy(surf(th, ph, R + FUR * .62)); facing(ch, th, ph); ch.scale.z = .3; body.add(ch);
+    const b = new THREE.Mesh(new THREE.CircleGeometry(.11, 32), blushMat); b.position.copy(front(1.6, sgn * .5, .006)); faceNormal(b, 1.6, sgn * .5); b.scale.y = .7; body.add(b);
   }
 
-  // ---------- arms ----------
-  const glove = std(C.white, { roughness: .55 });
+  // ---------- butler outfit ----------
+  const coatMat = std(C.brown, { roughness: .8 });
+  const section = (y0, y1, grow) => P.filter(p => p.y >= y0 && p.y <= y1).map(p => new THREE.Vector2(p.x + grow, p.y));
+  const outfit = new THREE.Group(); outfit.scale.z = ZS; body.add(outfit);
+  const GAP = .9;
+  const coatPts = section(.2, 1.08, .025);
+  const coat = mesh(new THREE.LatheGeometry(coatPts, 72, GAP / 2, Math.PI * 2 - GAP), coatMat); coat.material = coatMat.clone(); coat.material.side = THREE.DoubleSide; outfit.add(coat);
+  const shirt = mesh(new THREE.LatheGeometry(section(.5, 1.1, .02), 16, -GAP / 2 - .03, GAP + .06), std(C.cream, { roughness: .6 })); outfit.add(shirt);
+  for (const sgn of [-1, 1]) {   // lapels
+    const lap = mesh(new THREE.LatheGeometry(section(.55, 1.08, .035), 4, sgn > 0 ? GAP / 2 - .02 : -GAP / 2 - .1, .12), std('#7a2620', { roughness: .8 }));
+    outfit.add(lap);
+  }
+  for (const sgn of [-1, 1]) {   // tails
+    const tail = mesh(new THREE.SphereGeometry(1, 24, 16), coatMat);
+    tail.scale.set(.16, .3, .04); tail.position.set(sgn * .2, .22, -.76 * ZS); tail.rotation.set(-.45, 0, sgn * .12); body.add(tail);
+  }
+  for (const y of [.42, .62]) for (const sgn of [-1, 1]) {
+    const b = mesh(new THREE.SphereGeometry(.04, 12, 8), std(C.yellowDark, { metalness: .6, roughness: .3 }));
+    const ang = sgn * (GAP / 2 + .16), r = radiusAt(y) + .035; b.position.set(r * Math.sin(ang), y, r * Math.cos(ang) * ZS); body.add(b);
+  }
+  // bow tie
+  const bow = new THREE.Group(); bow.position.copy(front(1.1, 0, .06)); body.add(bow);
+  const bowMat = std(C.peachDark, { roughness: .5 });
+  for (const sgn of [-1, 1]) { const w = mesh(new THREE.ConeGeometry(.12, .24, 4), bowMat); w.rotation.z = sgn * Math.PI / 2; w.position.x = sgn * .12; w.scale.set(1, 1, .45); bow.add(w); }
+  bow.add(mesh(new THREE.SphereGeometry(.06, 12, 10), bowMat));
+  // name badge with the Jowzi logo (left chest)
+  const badge = new THREE.Group(); const bx = .4, by = .8;
+  badge.position.copy(front(by, bx, .05)); faceNormal(badge, by, bx); badge.rotateZ(-.06); body.add(badge);
+  badge.add(mesh(new THREE.BoxGeometry(.42, .175, .03), std('#F3E0CC', { roughness: .4 })));
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 212;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = C.cream; ctx.fillRect(0, 0, 512, 212);
+  const logoTex = new THREE.CanvasTexture(cv); logoTex.colorSpace = THREE.SRGBColorSpace; logoTex.anisotropy = 4;
+  const img = new Image(); img.onload = () => { ctx.drawImage(img, 56, 22, 400, 155); logoTex.needsUpdate = true; };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(LOGO_SVG);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(.405, .168), new THREE.MeshStandardMaterial({ map: logoTex, roughness: .45 })); face.position.z = .016; badge.add(face);
+
+  // ---------- arms & legs ----------
+  const glove = std('#FFFFFF', { roughness: .55 });
   const makeArm = (sgn) => {
-    const sh = new THREE.Group(); sh.position.copy(surf(Math.PI * .56, sgn > 0 ? Math.PI : 0, RJ - .05)); body.add(sh);
+    const sh = new THREE.Group(); sh.position.set(sgn * .66, .98, 0); body.add(sh);
     const arm = new THREE.Group(); sh.add(arm);
-    const sleeve = mesh(new THREE.CapsuleGeometry(.16, .42, 6, 14), coatMat); sleeve.position.y = -.3; arm.add(sleeve);
-    const cuff = mesh(new THREE.TorusGeometry(.15, .045, 8, 20), std(C.cream)); cuff.rotation.x = Math.PI / 2; cuff.position.y = -.56; arm.add(cuff);
-    const hand = new THREE.Group(); hand.position.y = -.68; arm.add(hand);
-    const palm = mesh(new THREE.SphereGeometry(.17, 20, 14), glove); palm.scale.set(1, 1.05, .8); hand.add(palm);
-    const thumb = mesh(new THREE.CapsuleGeometry(.05, .08, 4, 8), glove); thumb.position.set(-sgn * .13, .04, .06); thumb.rotation.z = sgn * .9; hand.add(thumb);
-    return { sh, arm, hand };
+    const sleeve = mesh(new THREE.CapsuleGeometry(.14, .34, 6, 14), coatMat); sleeve.position.y = -.24; arm.add(sleeve);
+    const cuff = mesh(new THREE.TorusGeometry(.13, .035, 8, 20), std(C.cream)); cuff.rotation.x = Math.PI / 2; cuff.position.y = -.46; arm.add(cuff);
+    const hand = new THREE.Group(); hand.position.y = -.56; arm.add(hand);
+    const palm = mesh(new THREE.SphereGeometry(.15, 20, 14), glove); palm.scale.set(1, 1.05, .82); hand.add(palm);
+    const thumb = mesh(new THREE.CapsuleGeometry(.045, .07, 4, 8), glove); thumb.position.set(-sgn * .11, .04, .05); thumb.rotation.z = sgn * .9; hand.add(thumb);
+    return { arm, hand };
   };
   const L = makeArm(-1), Rt = makeArm(1);
-  L.arm.rotation.z = -.35;                                  // resting left arm
-  Rt.arm.rotation.set(-1.25, 0, .55);                       // tray arm, forearm forward
-
-  // tray + cloche + surprise tomato
-  const tray = new THREE.Group(); tray.position.set(.05, -.18, 0); tray.rotation.set(1.25, 0, -.4); Rt.hand.add(tray);
-  const silver = std('#E9E6F0', { metalness: .45, roughness: .22 });
-  const plate = mesh(new THREE.CylinderGeometry(.5, .45, .04, 40), silver); plate.position.y = .12; tray.add(plate);
-  const rimT = mesh(new THREE.TorusGeometry(.49, .018, 8, 40), silver); rimT.rotation.x = Math.PI / 2; rimT.position.y = .14; tray.add(rimT);
-  const tomato = new THREE.Group(); tomato.position.y = .3; tray.add(tomato);
-  const tb = mesh(new THREE.SphereGeometry(.17, 24, 16), std(C.tomato, { roughness: .3 })); tb.scale.y = .85; tomato.add(tb);
-  for (let i = 0; i < 5; i++) { const lf = mesh(new THREE.ConeGeometry(.04, .14, 6), std(C.leaf)); const a = i / 5 * Math.PI * 2;
-    lf.position.set(Math.cos(a) * .06, .14, Math.sin(a) * .06); lf.rotation.set(Math.sin(a) * 1.2, 0, -Math.cos(a) * 1.2); tomato.add(lf); }
-  const cloche = new THREE.Group(); cloche.position.y = .14; tray.add(cloche);
-  const dome = mesh(new THREE.SphereGeometry(.4, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), silver); dome.material = silver.clone(); dome.material.side = THREE.DoubleSide; cloche.add(dome);
-  const knob = mesh(new THREE.SphereGeometry(.06, 16, 10), silver); knob.position.y = .43; cloche.add(knob);
-
-  // shoes
+  L.arm.rotation.z = -.3; Rt.arm.rotation.set(-1.2, 0, .45);
+  const legs = [];
   for (const sgn of [-1, 1]) {
-    const shoe = mesh(new THREE.SphereGeometry(.24, 24, 14), std('#3a0d0b', { roughness: .25, metalness: .1 }));
-    shoe.scale.set(1, .55, 1.5); shoe.position.set(sgn * .42, .1, .18); pivot.add(shoe);
+    const leg = new THREE.Group(); leg.position.set(sgn * .26, .12, 0); pivot.add(leg);
+    const l = mesh(new THREE.CapsuleGeometry(.15, .14, 6, 12), skin); l.position.y = .02; leg.add(l);
+    const shoe = mesh(new THREE.SphereGeometry(.18, 24, 14), std(C.ink, { roughness: .25 })); shoe.scale.set(1, .55, 1.4); shoe.position.set(0, -.08, .07); leg.add(shoe);
+    legs.push(leg);
   }
 
-  // ---------- animation ----------
+  // tray, cloche and a tomato
+  const tray = new THREE.Group(); tray.position.set(.04, -.16, 0); tray.rotation.set(1.2, 0, -.35); Rt.hand.add(tray);
+  const silver = std('#E9E6F0', { metalness: .45, roughness: .22 });
+  const plate = mesh(new THREE.CylinderGeometry(.46, .42, .035, 40), silver); plate.position.y = .11; tray.add(plate);
+  const tomato = new THREE.Group(); tomato.position.y = .28; tray.add(tomato);
+  const tb = mesh(new THREE.SphereGeometry(.16, 24, 16), std(C.tomato, { roughness: .3 })); tb.scale.y = .85; tomato.add(tb);
+  for (let i = 0; i < 5; i++) { const lf = mesh(new THREE.ConeGeometry(.035, .13, 6), std(C.leaf)); const a = i / 5 * Math.PI * 2;
+    lf.position.set(Math.cos(a) * .055, .13, Math.sin(a) * .055); lf.rotation.set(Math.sin(a) * 1.2, 0, -Math.cos(a) * 1.2); tomato.add(lf); }
+  const cloche = new THREE.Group(); cloche.position.y = .13; tray.add(cloche);
+  const domeMat = silver.clone(); domeMat.side = THREE.DoubleSide;
+  cloche.add(mesh(new THREE.SphereGeometry(.37, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), domeMat));
+  const knob = mesh(new THREE.SphereGeometry(.055, 16, 10), silver); knob.position.y = .4; cloche.add(knob);
+
+  // ---------- animation (9 s loop) ----------
   const CYCLE = 9;
   function update(t) {
     const p = t % CYCLE;
-    const breathe = Math.sin(t * 2.2);
-    shape.scale.set(1 + breathe * .018, SY * (1 - breathe * .025), SZ * (1 + breathe * .018));
-    body.position.y = R * SY + .12 + Math.abs(Math.sin(t * 2.2)) * .03;
+    // happy hop at the end of the loop, with squash & stretch
+    const hopT = (p - 7.6) / .7, hop = hopT > 0 && hopT < 1 ? Math.sin(hopT * Math.PI) : 0;
+    const land = env(p, 8.25, 8.75, .2);
+    const breathe = Math.sin(t * 2.2) * .015;
+    const sq = breathe - land * .1 + hop * .06;
+    shape.scale.set(1 - sq * .6, 1 + sq, ZS * (1 - sq * .6));
+    outfit.scale.set(1 - sq * .6, 1 + sq, ZS * (1 - sq * .6));
+    body.position.y = .3 + hop * .35;
+    legs.forEach((l, i) => { l.position.y = .12 + hop * .3; l.rotation.x = hop * (i ? .3 : -.3); });
 
-    // polite bow + cloche reveal
+    // tilt the head side to side, bow during the reveal
     const bowW = env(p, 4.6, 6.8, .6);
-    pivot.rotation.x = bowW * .32;
-    const reveal = env(p, 5.0, 7.6, .5);
-    cloche.position.y = .14 + reveal * .45; cloche.rotation.z = reveal * .55; cloche.position.x = reveal * .18;
-    tomato.rotation.y = t * 2; tomato.position.y = .3 + reveal * Math.abs(Math.sin(t * 6)) * .08;
+    pivot.rotation.x = bowW * .3;
+    body.rotation.z = Math.sin(t * .9) * .04 + env(p, 1.2, 3.8, .5) * .08;
 
-    // wave hello
+    const reveal = env(p, 5.0, 7.5, .5);
+    cloche.position.y = .13 + reveal * .42; cloche.rotation.z = reveal * .55; cloche.position.x = reveal * .17;
+    tomato.rotation.y = t * 2; tomato.position.y = .28 + reveal * Math.abs(Math.sin(t * 6)) * .07;
+
     const wave = env(p, 1.2, 3.8, .5);
-    L.arm.rotation.z = -.35 - wave * 2.35;
-    L.arm.rotation.x = -wave * .2;
+    L.arm.rotation.z = -.3 - wave * 2.3 - hop * .5; L.arm.rotation.x = -wave * .2;
     L.hand.rotation.z = wave * Math.sin(t * 11) * .55;
+    Rt.arm.rotation.z = .45 + Math.sin(t * 1.3) * .04;
 
-    // tray arm sways a bit
-    Rt.arm.rotation.z = .55 + Math.sin(t * 1.3) * .04;
-
-    // eyes: blink, look around, eyebrow raise (monocle side) during the reveal
-    const bt = t % 3.7, blink = bt < .16 ? 1 - Math.abs(bt - .08) / .08 : 0;
-    const look = new THREE.Vector2(Math.sin(t * .7) * .04, Math.sin(t * .45) * .025);
-    if (wave > .1) look.set(-.05, .02);
-    if (reveal > .1) look.set(.04, -.06);                     // looks at the tray
-    for (const { e, iris, brow, sgn } of eyes) {
-      e.scale.y = 1 - blink * .9;
-      iris.position.set(look.x, look.y, 0);
-      const raise = (sgn > 0 ? reveal : wave * .6) * .08;
-      brow.position.y = .3 + raise; brow.rotation.z = Math.PI / 2 - sgn * (.25 + raise * 2);
-    }
-    mono.rotation.z = Math.sin(t * 1.7) * .05;
-
-    // moustache wiggle after the reveal, + tiny idle twitch
-    const wig = env(p, 7.4, 8.8, .2);
-    stache.rotation.z = Math.sin(t * 28) * .12 * wig + Math.sin(t * 3) * .015;
-    stache.scale.y = 1 + Math.sin(t * 28) * .1 * wig;
-
-    tuft.rotation.z = Math.sin(t * 2.4) * .12; tuft.rotation.x = -bowW * .2;
-    // fur breathing in the wind
-    shells.forEach((s, i) => { s.position.x = Math.sin(t * 1.6 + i * .15) * .006 * i / shells.length; });
+    // blink (and happy closed eyes while hopping)
+    const bt = t % 3.7, blink = Math.max(bt < .16 ? 1 - Math.abs(bt - .08) / .08 : 0, hop > .2 ? 1 : 0);
+    eyes.forEach(e => { e.scale.y = 1 - blink * .85; });
+    smile.scale.setScalar(1 + reveal * .25 + hop * .3);
   }
   update(0);
   return { object: root, update };
