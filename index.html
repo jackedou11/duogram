@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Hologramme pliable</title>
+<style>
+:root{--ink:#e9f1ff;--glass:rgba(10,14,28,.82);--accent:#5cf0ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 40%,#10203a,#000 70%);z-index:5}
+#start h1{margin:0;font-size:28px}
+#start p{margin:0;max-width:440px;opacity:.8}
+button{font:inherit;color:#001018;background:var(--accent);border:0;border-radius:12px;padding:12px 18px;min-height:44px;cursor:pointer}
+button.ghost{background:rgba(255,255,255,.12);color:var(--ink)}
+#gear{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:4;width:44px;padding:0;font-size:20px}
+#panel{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 54px);z-index:4;width:min(320px,calc(100vw - 24px));max-height:calc(50vh - 70px);overflow:auto;background:var(--glass);border-radius:14px;padding:14px;display:none;backdrop-filter:blur(8px)}
+#panel.open{display:block}
+#panel label{display:flex;justify-content:space-between;gap:8px;margin:8px 0 2px;font-size:13px}
+#panel input[type=range]{width:100%}
+#panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#status{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));z-index:4;font-size:12px;opacity:.7;background:var(--glass);padding:6px 10px;border-radius:8px}
+video{display:none}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<video id="cam" playsinline muted></video>
+<div id="status">Initialisation…</div>
+<button id="gear" class="ghost" aria-label="Réglages">⚙︎</button>
+<div id="panel">
+  <label>Angle de pliure <span id="vAngle"></span></label>
+  <input id="angle" type="range" min="70" max="170" value="100">
+  <label>Diagonale écran intérieur (pouces) <span id="vDiag"></span></label>
+  <input id="diag" type="range" min="5" max="9" step="0.1" value="7.6">
+  <label>Champ de vision caméra (°) <span id="vFov"></span></label>
+  <input id="fov" type="range" min="40" max="100" value="70">
+  <label>Lissage du suivi <span id="vSmooth"></span></label>
+  <input id="smooth" type="range" min="0" max="0.95" step="0.05" value="0.6">
+  <label>Taille de l'objet <span id="vSize"></span></label>
+  <input id="size" type="range" min="0.5" max="2" step="0.05" value="1">
+  <div class="row">
+    <button class="ghost" id="invX">Inverser X</button>
+    <button class="ghost" id="invY">Inverser Y</button>
+    <button class="ghost" id="camHalf">Caméra : moitié haute</button>
+    <button class="ghost" id="nextObj">Objet suivant</button>
+    <button class="ghost" id="fs">Plein écran</button>
+  </div>
+</div>
+<div id="start">
+  <h1>Hologramme pliable</h1>
+  <p>Ouvre ton iPhone à moitié, comme un mini ordinateur portable, en paysage. La caméra frontale suit tes yeux et l'objet 3D semble posé dans l'angle des deux écrans.</p>
+  <p style="font-size:13px">Tout est calculé sur l'appareil, aucune image ne quitte le téléphone.</p>
+  <button id="go">Activer la caméra</button>
+  <button id="demo" class="ghost">Mode démo sans caméra</button>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id);
+const S = { angle:100, diag:7.6, fov:70, smooth:.6, size:1, invX:false, invY:false, camTop:true, obj:0 };
+try { Object.assign(S, JSON.parse(localStorage.getItem('duogram')||'{}')); } catch(e){}
+const save = () => { try { localStorage.setItem('duogram', JSON.stringify(S)); } catch(e){} };
+
+// ---------- UI ----------
+const bind = (id, key, fmt) => {
+  const el = $(id), out = $('v'+id[0].toUpperCase()+id.slice(1));
+  el.value = S[key];
+  const upd = () => { S[key] = parseFloat(el.value); out.textContent = fmt(S[key]); save(); };
+  el.addEventListener('input', upd); upd();
+};
+bind('angle','angle',v=>v+'°'); bind('diag','diag',v=>v.toFixed(1)+'"');
+bind('fov','fov',v=>v+'°'); bind('smooth','smooth',v=>v.toFixed(2)); bind('size','size',v=>'×'+v.toFixed(2));
+const toggleLbl = () => {
+  $('invX').style.outline = S.invX ? '2px solid var(--accent)' : 'none';
+  $('invY').style.outline = S.invY ? '2px solid var(--accent)' : 'none';
+  $('camHalf').textContent = 'Caméra : moitié ' + (S.camTop ? 'haute' : 'basse');
+};
+$('invX').onclick = () => { S.invX = !S.invX; toggleLbl(); save(); };
+$('invY').onclick = () => { S.invY = !S.invY; toggleLbl(); save(); };
+$('camHalf').onclick = () => { S.camTop = !S.camTop; toggleLbl(); save(); };
+$('nextObj').onclick = () => { S.obj = (S.obj+1) % objects.length; showObj(); save(); };
+$('fs').onclick = () => { const d=document.documentElement; (d.requestFullscreen||d.webkitRequestFullscreen||(()=>{})).call(d); };
+$('gear').onclick = () => $('panel').classList.toggle('open');
+toggleLbl();
+
+// ---------- Three.js scene (units: cm) ----------
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setScissorTest(true);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x02040a);
+scene.add(new THREE.HemisphereLight(0x9fd8ff, 0x101020, 0.7));
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(4, 12, 6); key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+Object.assign(key.shadow.camera, { left:-8, right:8, top:8, bottom:-8, near:1, far:30 });
+scene.add(key);
+const rim = new THREE.PointLight(0x5cf0ff, 30, 20); rim.position.set(-4, 3, 4); scene.add(rim);
+
+// Floor (bottom panel plane) : grid + shadow catcher
+const floorGroup = new THREE.Group(); scene.add(floorGroup);
+const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(40,40), new THREE.ShadowMaterial({ opacity:.55 }));
+shadowPlane.rotation.x = -Math.PI/2; shadowPlane.receiveShadow = true; floorGroup.add(shadowPlane);
+const floorGrid = new THREE.GridHelper(40, 40, 0x1d4a66, 0x0e2233); floorGroup.add(floorGrid);
+// Back wall (top panel plane) : grid, re-oriented each frame
+const wallGrid = new THREE.GridHelper(40, 40, 0x1d4a66, 0x0e2233); scene.add(wallGrid);
+
+// Objects
+const holder = new THREE.Group(); scene.add(holder);
+const mat = (c, extra={}) => new THREE.MeshStandardMaterial({ color:c, metalness:.35, roughness:.25, ...extra });
+const mk = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; return o; };
+const objects = [
+  mk(new THREE.TorusKnotGeometry(1.1, .36, 220, 32), mat(0x5cf0ff, { emissive:0x0a3040 })),
+  (() => { const g = new THREE.Group();
+     const b = mk(new THREE.IcosahedronGeometry(1.3, 0), mat(0xff5c8a, { flatShading:true })); g.add(b);
+     const w = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1.75, 1)), new THREE.LineBasicMaterial({ color:0x5cf0ff }));
+     g.add(w); return g; })(),
+  (() => { const g = new THREE.Group(); const cols=[0xffd25c,0x5cf0ff,0xff5c8a,0x8aff5c];
+     for (let i=0;i<4;i++){ const c = mk(new THREE.BoxGeometry(.9,.9,.9), mat(cols[i]));
+       c.position.set((i%2-.5)*1.1, Math.floor(i/2)*1.0-.5, (i%2?.3:-.3)); c.rotation.set(i*.4,i*.7,0); g.add(c);} return g; })(),
+];
+objects.forEach(o => { o.visible = false; holder.add(o); });
+const showObj = () => objects.forEach((o,i) => o.visible = i === S.obj);
+showObj();
+
+// Touch rotate
+let rotY = 0, rotX = 0, velY = .006, dragging = null;
+canvas.addEventListener('pointerdown', e => { dragging = { x:e.clientX, y:e.clientY }; velY = 0; });
+addEventListener('pointermove', e => { if (!dragging) return;
+  const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+  rotY += dx*.01; rotX += dy*.01; velY = dx*.0015; dragging = { x:e.clientX, y:e.clientY }; });
+addEventListener('pointerup', () => { dragging = null; if (Math.abs(velY) < .002) velY = .006; });
+
+// ---------- Geometry of the folded screen ----------
+// Hinge along X at origin. Bottom panel lies in y=0 towards the viewer (+z).
+// Top panel rises from the hinge with direction (0, sin a, cos a), a = fold angle (180° = flat).
+const v3 = (x,y,z) => new THREE.Vector3(x,y,z);
+function panels() {
+  const aspect = innerWidth / innerHeight;           // full unfolded screen (landscape)
+  const diagCm = S.diag * 2.54;
+  const H = diagCm / Math.sqrt(1 + aspect*aspect);    // full height
+  const W = H * aspect, h = H/2;
+  const a = THREE.MathUtils.degToRad(S.angle);
+  const dir = v3(0, Math.sin(a), Math.cos(a));
+  const top = { pa:v3(-W/2,0,0), pb:v3(W/2,0,0), pc:v3(-W/2,0,0).addScaledVector(dir,h) };
+  const bot = { pa:v3(-W/2,0,h), pb:v3(W/2,0,h), pc:v3(-W/2,0,0) };
+  return { W, h, dir, top, bot };
+}
+
+// Generalized off-axis projection (Kooima)
+function offAxis(cam, p, eye, near=0.5, far=200) {
+  const vr = p.pb.clone().sub(p.pa).normalize();
+  const vu = p.pc.clone().sub(p.pa).normalize();
+  const vn = vr.clone().cross(vu).normalize();
+  const va = p.pa.clone().sub(eye), vb = p.pb.clone().sub(eye), vc = p.pc.clone().sub(eye);
+  const d = -va.dot(vn);
+  if (d < 0.5) return false;
+  const l = vr.dot(va)*near/d, r = vr.dot(vb)*near/d, b = vu.dot(va)*near/d, t = vu.dot(vc)*near/d;
+  cam.projectionMatrix.makePerspective(l, r, t, b, near, far);
+  const rot = new THREE.Matrix4().makeBasis(vr, vu, vn);
+  cam.matrixWorld.copy(rot).setPosition(eye);
+  cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  return true;
+}
+const camTop = new THREE.PerspectiveCamera(); camTop.matrixAutoUpdate = false;
+const camBot = new THREE.PerspectiveCamera(); camBot.matrixAutoUpdate = false;
+
+// ---------- Eye tracking ----------
+let eye = v3(0, 22, 30), eyeTarget = eye.clone(), tracking = false, demo = false, lastSeen = 0;
+let landmarker = null, video = $('cam');
+
+async function startCamera() {
+  $('status').textContent = 'Chargement du modèle de suivi…';
+  const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14');
+  const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  landmarker = await vision.FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate:'GPU' },
+    runningMode:'VIDEO', numFaces:1 });
+  const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ideal:640}, height:{ideal:480} }, audio:false });
+  video.srcObject = stream; await video.play();
+  tracking = true; $('status').textContent = 'Suivi actif';
+}
+
+// Average of iris centres (468, 473) with fallback on eye corners
+const IPD_CM = 6.3;
+function detect(now) {
+  if (!tracking || video.readyState < 2) return;
+  const res = landmarker.detectForVideo(video, now);
+  const lm = res.faceLandmarks && res.faceLandmarks[0];
+  if (!lm) { if (now - lastSeen > 800) $('status').textContent = 'Visage non détecté'; return; }
+  lastSeen = now; $('status').textContent = 'Suivi actif';
+  const L = lm[468] || lm[33], R = lm[473] || lm[263];
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const lx = L.x*vw, ly = L.y*vh, rx = R.x*vw, ry = R.y*vh;
+  const ipdPx = Math.hypot(rx-lx, ry-ly);
+  const f = (vw/2) / Math.tan(THREE.MathUtils.degToRad(S.fov)/2);
+  const z = f * IPD_CM / ipdPx;
+  const cx = ((lx+rx)/2 - vw/2) * z / f;
+  const cy = -((ly+ry)/2 - vh/2) * z / f;
+  // camera pose: centre of the outer edge of the chosen half, looking along that half's normal
+  const P = panels();
+  const p = S.camTop ? P.top : P.bot;
+  const vr = p.pb.clone().sub(p.pa).normalize();
+  const vu = p.pc.clone().sub(p.pa).normalize();
+  const vn = vr.clone().cross(vu).normalize();
+  const camPos = S.camTop ? P.top.pa.clone().lerp(P.top.pb, .5).addScaledVector(P.dir, P.h*.95)
+                          : P.bot.pa.clone().lerp(P.bot.pb, .5);
+  eyeTarget.copy(camPos)
+    .addScaledVector(vr, (S.invX ? -1 : 1) * cx)
+    .addScaledVector(vu, (S.invY ? -1 : 1) * cy)
+    .addScaledVector(vn, z);
+}
+
+// ---------- Render loop ----------
+const clock = new THREE.Clock();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const t = clock.getElapsedTime();
+  if (tracking) detect(now);
+  if (demo) eyeTarget.set(Math.sin(t*.6)*14, 20 + Math.sin(t*.4)*5, 28 + Math.cos(t*.6)*4);
+  eye.lerp(eyeTarget, 1 - S.smooth);
+
+  const P = panels();
+  // Object sits in the corner of the fold
+  const a = THREE.MathUtils.degToRad(S.angle);
+  const bis = v3(0, Math.sin(a/2), Math.cos(a/2)).normalize();   // bisector of the fold
+  const s = S.size * Math.min(P.h, P.W/2) / 3.2;
+  holder.scale.setScalar(s);
+  holder.position.copy(bis).multiplyScalar(P.h * .55);
+  holder.position.y = Math.max(holder.position.y, 1.9*s);
+  if (!dragging) rotY += velY;
+  holder.rotation.set(rotX, rotY, 0);
+  holder.children.forEach(o => o.position.y = (o === objects[2] ? 0 : Math.sin(t*1.5)*.12));
+
+  // Wall grid follows the top panel plane
+  wallGrid.quaternion.setFromUnitVectors(v3(0,1,0), new THREE.Vector3().crossVectors(v3(1,0,0), P.dir).normalize());
+
+  const w = innerWidth, h = innerHeight;
+  const sz = renderer.getSize(new THREE.Vector2());
+  if (sz.x !== w || sz.y !== h) renderer.setSize(w, h, false);
+  // top half of the screen = upper panel
+  if (offAxis(camTop, P.top, eye)) { renderer.setViewport(0, h/2, w, h/2); renderer.setScissor(0, h/2, w, h/2); renderer.render(scene, camTop); }
+  if (offAxis(camBot, P.bot, eye)) { renderer.setViewport(0, 0, w, h/2); renderer.setScissor(0, 0, w, h/2); renderer.render(scene, camBot); }
+}
+requestAnimationFrame(frame);
+
+$('go').onclick = async () => {
+  $('start').style.display = 'none';
+  try { await startCamera(); }
+  catch (e) { console.error(e); demo = true; $('status').textContent = 'Caméra indisponible, mode démo (' + (e.name||'erreur') + ')'; }
+};
+$('demo').onclick = () => { $('start').style.display = 'none'; demo = true; $('status').textContent = 'Mode démo'; };
+</script>
+</body>
+</html>
