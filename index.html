@@ -14,7 +14,7 @@ canvas#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
 #start p{margin:0;max-width:440px;opacity:.8}
 button{font:inherit;color:#001018;background:var(--accent);border:0;border-radius:12px;padding:12px 18px;min-height:44px;cursor:pointer}
 button.ghost{background:rgba(255,255,255,.12);color:var(--ink)}
-#gear{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:4;width:44px;padding:0;font-size:20px}
+#gear{background:rgba(97,23,22,.55);color:#fff;position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:4;width:44px;padding:0;font-size:20px}
 #panel{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 54px);z-index:4;width:min(320px,calc(100vw - 24px));max-height:calc(50vh - 70px);overflow:auto;background:var(--glass);border-radius:14px;padding:14px;display:none;backdrop-filter:blur(8px)}
 #panel.open{display:block}
 #panel label{display:flex;justify-content:space-between;gap:8px;margin:8px 0 2px;font-size:13px}
@@ -45,6 +45,7 @@ video{display:none}
     <button class="ghost" id="invY">Inverser Y</button>
     <button class="ghost" id="camHalf">Caméra : moitié haute</button>
     <button class="ghost" id="nextObj">Objet suivant</button>
+    <button class="ghost" id="winMode">Mode fenêtre : auto</button>
     <button class="ghost" id="fs">Plein écran</button>
   </div>
 </div>
@@ -64,7 +65,7 @@ import * as THREE from 'three';
 import { createJowziButler } from './jowzi-butler.js';
 
 const $ = id => document.getElementById(id);
-const S = { angle:100, diag:7.6, fov:70, smooth:.6, size:1, invX:false, invY:false, camTop:true, obj:0 };
+const S = { angle:100, diag:7.6, fov:70, smooth:.6, size:1, invX:false, invY:false, camTop:true, obj:0, win:'auto' };
 try { Object.assign(S, JSON.parse(localStorage.getItem('duogram')||'{}')); } catch(e){}
 const save = () => { try { localStorage.setItem('duogram', JSON.stringify(S)); } catch(e){} };
 
@@ -85,6 +86,14 @@ const toggleLbl = () => {
 $('invX').onclick = () => { S.invX = !S.invX; toggleLbl(); save(); };
 $('invY').onclick = () => { S.invY = !S.invY; toggleLbl(); save(); };
 $('camHalf').onclick = () => { S.camTop = !S.camTop; toggleLbl(); save(); };
+// Window mode: the page is one flat window (Split View, or any non-full-screen window).
+// 'auto' turns it on when the window is clearly smaller than the screen.
+const screenLong = () => Math.max(screen.width, screen.height), screenShort = () => Math.min(screen.width, screen.height);
+const isSplit = () => innerWidth * innerHeight < .7 * screenLong() * screenShort();
+const winOn = () => S.win === 'auto' ? isSplit() : S.win;
+const winLbl = () => { $('winMode').textContent = 'Mode fenêtre : ' + (S.win === 'auto' ? 'auto (' + (isSplit() ? 'oui' : 'non') + ')' : S.win ? 'oui' : 'non'); };
+$('winMode').onclick = () => { S.win = S.win === 'auto' ? true : S.win === true ? false : 'auto'; winLbl(); save(); };
+addEventListener('resize', winLbl); winLbl();
 $('nextObj').onclick = () => { S.obj = (S.obj+1) % objects.length; showObj(); save(); };
 $('fs').onclick = () => { const d=document.documentElement; (d.requestFullscreen||d.webkitRequestFullscreen||(()=>{})).call(d); };
 $('gear').onclick = () => $('panel').classList.toggle('open');
@@ -101,7 +110,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x02040a);
-scene.add(new THREE.HemisphereLight(0x9fd8ff, 0x101020, 0.7));
+const hemi = new THREE.HemisphereLight(0x9fd8ff, 0x101020, 0.7); scene.add(hemi);
 const key = new THREE.DirectionalLight(0xffffff, 2.2);
 key.position.set(4, 12, 6); key.castShadow = true;
 key.shadow.mapSize.set(1024,1024);
@@ -163,6 +172,13 @@ function panels() {
   return { W, h, dir, top, bot };
 }
 
+// One flat window: vertical plane z = 0, bottom edge on the floor, viewer in front (+z).
+function windowPanel() {
+  const cmPerPx = S.diag * 2.54 / Math.hypot(screenLong(), screenShort());
+  const W = innerWidth * cmPerPx, H = innerHeight * cmPerPx;
+  return { W, H, p: { pa:v3(-W/2,0,0), pb:v3(W/2,0,0), pc:v3(-W/2,H,0) } };
+}
+
 // Generalized off-axis projection (Kooima)
 function offAxis(cam, p, eye, near=0.5, far=200) {
   const vr = p.pb.clone().sub(p.pa).normalize();
@@ -215,6 +231,11 @@ function detect(now) {
   const cx = ((lx+rx)/2 - vw/2) * z / f;
   const cy = -((ly+ry)/2 - vh/2) * z / f;
   // camera pose: centre of the outer edge of the chosen half, looking along that half's normal
+  if (winOn()) {
+    const Wp = windowPanel();
+    eyeTarget.set((S.invX ? -1 : 1) * cx, Wp.H + (S.invY ? -1 : 1) * cy, z);
+    return;
+  }
   const P = panels();
   const p = S.camTop ? P.top : P.bot;
   const vr = p.pb.clone().sub(p.pa).normalize();
@@ -235,7 +256,29 @@ function frame(now) {
   const t = clock.getElapsedTime();
   if (tracking) detect(now);
   if (demo) eyeTarget.set(Math.sin(t*.6)*14, 20 + Math.sin(t*.4)*5, 28 + Math.cos(t*.6)*4);
+  if (demo && winOn()) { const Wd = windowPanel(); eyeTarget.set(Math.sin(t*.6)*Wd.W*.35, Wd.H*.6 + Math.sin(t*.4)*3, 32 + Math.cos(t*.6)*4); }
   eye.lerp(eyeTarget, 1 - S.smooth);
+
+  if (winOn()) {
+    const Wp = windowPanel();
+    wallGrid.visible = false; floorGrid.visible = !isButler();
+    scene.background.set(isButler() ? 0xfdf4ec : 0x02040a);
+    hemi.color.set(isButler() ? 0xfff1e5 : 0x9fd8ff); hemi.groundColor.set(isButler() ? 0xcfcbe7 : 0x101020); hemi.intensity = isButler() ? 1.1 : .7;
+    const s = S.size * Wp.H / 3.6;
+    holder.scale.setScalar(s);
+    holder.position.set(0, 1.36*s, -Wp.H*.3);
+    if (!dragging && !isButler()) rotY += velY;
+    holder.rotation.set(rotX, rotY + (isButler() ? Math.sin(t*.5)*.35 : 0), 0);
+    if (isButler()) butler.update(t);
+    const w = innerWidth, h = innerHeight;
+    const sz = renderer.getSize(new THREE.Vector2());
+    if (sz.x !== w || sz.y !== h) renderer.setSize(w, h, false);
+    if (eye.z < 5) eye.z = 30;
+    if (offAxis(camTop, Wp.p, eye)) { renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.render(scene, camTop); }
+    return;
+  }
+  wallGrid.visible = true; floorGrid.visible = true; scene.background.set(0x02040a);
+  hemi.color.set(0x9fd8ff); hemi.groundColor.set(0x101020); hemi.intensity = .7;
 
   const P = panels();
   // Object sits in the corner of the fold
